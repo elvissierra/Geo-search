@@ -15,9 +15,7 @@ if settings.SHOW_TOPICS_MANAGEMENT_API:
                 views.TopicGetOrUpdateOrDeleteView.as_view(),
                 name="TopicGetOrUpdateOrDelete",
             ),
-            path(
-                "<uuid:topic_id>/contributors/", include("geo_search_api.api.contributors.urls")
-            ),
+            path("<uuid:topic_id>/contributors/", include("geo_search_api.api.contributors.urls")),
             path(
                 "stages/",
                 views.TopicStageGetOrCreateView.as_view(),
