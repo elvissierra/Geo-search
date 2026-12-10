@@ -39,8 +39,9 @@ help:
 	@echo ''
 	@echo '5. ci_run_tests'
 	@echo ''
-	@echo '   This command runs the unit tests. It used during CI/CD process. NOTE: this command '
-	@echo '   must be executed inside a docker container.'
+	@echo '   This command runs the unit tests. It used during CI/CD process. Coverage is measured '
+	@echo '   for geo_search_api/, clients/, middlewares/ and utils.py; only geo_search_api/ is '
+	@echo '   gated at 95%. NOTE: this command must be executed inside a docker container.'
 	@echo ''
 	@echo '   Usage:  make ci_run_tests'
 	@echo ''
@@ -93,7 +94,11 @@ pre_commit:
 
 .PHONY: ci_run_tests
 ci_run_tests:
-	python3 -m pytest -vvv --cov=geo_search_api --cov-report xml --cov-fail-under=95 --cov-report term-missing:skip-covered
+	python3 -m pytest -vvv --cov=geo_search_api --cov=clients --cov=middlewares --cov=utils --cov-report xml
+	@echo "Coverage of clients/, middlewares/ and utils.py (reported, not gated yet):"
+	python3 -m coverage report --skip-covered --show-missing --include='clients/*,middlewares/*,utils.py'
+	@echo "Coverage of geo_search_api/ (gated at 95%):"
+	python3 -m coverage report --skip-covered --show-missing --include='geo_search_api/*' --fail-under=95
 
 .PHONY: ci_check_code_quality
 ci_check_code_quality:
