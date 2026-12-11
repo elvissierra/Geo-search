@@ -218,22 +218,24 @@ def prepare_contributors(prepare_topics, prepare_ideas):
 def prepare_comments(prepare_notes, prepare_ideas):
     def _prepare_comments(model):
         # Create comments
+        # Owners alternate so every model gets exactly two comments (and one reply) per owner;
+        # tests index into the comments of one owner, which a random owner could leave short.
         first_comment = None
-        for _ in range(4):
+        for i in range(4):
             comment = model.comments.create(
                 id=str(uuid.uuid4()),
                 content=_faker.sentence(),
-                owner=_faker.random_element(elements=(TEST_ORIGIN_OWNER, TEST_ANOTHER_OWNER)),
+                owner=_owners[i % 2],
             )
             _comments_data_set.comments.append(comment)
             if first_comment is None:
                 first_comment = comment
         # Create replies
-        for _ in range(2):
+        for i in range(2):
             reply = model.comments.create(
                 id=str(uuid.uuid4()),
                 content=_faker.sentence(),
-                owner=_faker.random_element(elements=(TEST_ORIGIN_OWNER, TEST_ANOTHER_OWNER)),
+                owner=_owners[i % 2],
                 parent_id=first_comment,
             )
             _comments_data_set.replies.append(reply)
@@ -251,6 +253,7 @@ def prepare_comments(prepare_notes, prepare_ideas):
         prepare_notes.notes, prepare_ideas.topics, prepare_ideas.ideas, [], []
     )
     _faker = faker.Faker()
+    _owners = (TEST_ORIGIN_OWNER, TEST_ANOTHER_OWNER)
 
     _for_notes()
     _for_ideas()
