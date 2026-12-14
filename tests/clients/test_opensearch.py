@@ -297,6 +297,35 @@ class TestSearchAllDocuments:
             call("index", size=PAGE, from_=2 * PAGE),
         ]
 
+    def test_a_partial_last_page_is_fetched(self, page_size):
+        # 25 hits at 10 per page is three requests; the last one holds hits 20 to 24.
+        total = 2 * PAGE + 5
+        search = MagicMock(
+            side_effect=[
+                (True, _hits(total, 0)),
+                (True, _hits(total, PAGE)),
+                (True, _hits(total, 2 * PAGE, 5)),
+            ]
+        )
+        status, result = search_all_documents(search)("index")
+        assert status is True
+        assert [hit["_id"] for hit in result["hits"]["hits"]] == [str(i) for i in range(total)]
+        assert search.call_args_list == [
+            call("index"),
+            call("index", size=PAGE, from_=PAGE),
+            call("index", size=PAGE, from_=2 * PAGE),
+        ]
+
+    def test_a_failed_first_request_returns_its_error(self, page_size):
+        error = {"error": {"type": "parsing_exception"}, "status": 400}
+        search = MagicMock(return_value=(False, error))
+        assert search_all_documents(search)("index") == (False, error)
+        search.assert_called_once_with("index")
+
+    def test_a_failed_first_request_with_explicit_size_returns_its_error(self, page_size):
+        search = MagicMock(return_value=(False, "bad parameters"))
+        assert search_all_documents(search)("index", size=5) == (False, "bad parameters")
+
     def test_explicit_size_disables_paging(self, page_size):
         search = MagicMock(return_value=(True, _hits(3 * PAGE)))
         status, result = search_all_documents(search)("index", size=5)
@@ -343,6 +372,37 @@ class TestMsearchAllDocuments:
             call(["a", "b"], size=PAGE, from_=PAGE),
             call(["a", "b"], size=PAGE, from_=2 * PAGE),
         ]
+
+    def test_an_exact_multiple_of_the_page_size_needs_no_empty_request(self, page_size):
+        total = 3 * PAGE
+        msearch = MagicMock(
+            side_effect=[(True, self._responses(total, start=s)) for s in (0, PAGE, 2 * PAGE)]
+        )
+        status, result = msearch_all_documents(msearch)(["a"])
+        assert status is True
+        assert len(result["responses"][0]["hits"]["hits"]) == total
+        assert msearch.call_count == 3
+
+    def test_a_failed_first_request_returns_its_error(self, page_size):
+        msearch = MagicMock(return_value=(False, "bad parameters"))
+        assert msearch_all_documents(msearch)(["a"]) == (False, "bad parameters")
+        msearch.assert_called_once_with(["a"])
+
+    def test_an_error_entry_in_the_first_response_is_returned(self, page_size):
+        entry = {"error": {"type": "index_not_found_exception"}, "status": 404}
+        responses = self._responses(25)
+        responses["responses"].append(entry)
+        msearch = MagicMock(return_value=(True, responses))
+        assert msearch_all_documents(msearch)(["a", "missing"]) == (False, entry)
+        msearch.assert_called_once_with(["a", "missing"])
+
+    def test_an_error_entry_on_a_later_page_is_returned(self, page_size):
+        entry = {"error": {"type": "too_many_buckets_exception"}, "status": 400}
+        msearch = MagicMock(
+            side_effect=[(True, self._responses(25)), (True, {"responses": [entry]})]
+        )
+        assert msearch_all_documents(msearch)(["a"]) == (False, entry)
+        assert msearch.call_count == 2
 
     def test_explicit_size_disables_paging(self, page_size):
         msearch = MagicMock(return_value=(True, self._responses(25)))
@@ -492,6 +552,12 @@ class TestOpenSearchClientDocuments:
         assert len(result["hits"]["hits"]) == 2 * PAGE
         assert backend.search.call_args.kwargs["from_"] == PAGE
 
+    def test_get_documents_reports_request_errors(self, os_client):
+        client, backend = os_client
+        backend.search.side_effect = _request_error()
+        assert client.get_documents("idx", ["1"]) == (False, ERROR_INFO)
+        backend.search.assert_called_once()
+
     def test_bulk(self, os_client):
         client, backend = os_client
         backend.bulk.return_value = {"errors": False}
@@ -510,6 +576,24 @@ class TestOpenSearchClientSearch:
         backend.search.assert_called_once_with(
             body={"query": {"ids": {"values": ["1"]}}}, index="idx", size=DEFAULT_SIZE, from_=0
         )
+
+    def test_search_reports_request_errors(self, os_client):
+        client, backend = os_client
+        backend.search.side_effect = _request_error()
+        assert client.search(index="idx", query_type=QueryTypeEnum.MATCH_ALL) == (
+            False,
+            ERROR_INFO,
+        )
+        backend.search.assert_called_once()
+
+    def test_search_reports_query_builder_errors_without_calling_the_cluster(self, os_client):
+        client, backend = os_client
+        status, error = client.search(
+            index="idx", query_type=QueryTypeEnum.TERM, query_parameters={"unknown": 1}
+        )
+        assert status is False
+        assert "unexpected keyword argument" in error
+        backend.search.assert_not_called()
 
     def test_search_without_a_query_type_sends_no_body(self, os_client):
         client, backend = os_client

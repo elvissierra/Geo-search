@@ -191,52 +191,68 @@ class AggregationsBuilder:
         return {}
 
 
+def _next_page_offsets(total_hits: int) -> range:
+    """Offsets of every page after the first that is needed to read `total_hits` hits."""
+    page_size = dj_settings.MAX_SEARCHING_SIZE
+    return range(page_size, total_hits, page_size)
+
+
+def _msearch_error(responses: typing.Dict) -> typing.Optional[typing.Dict]:
+    """The first failed entry of a multi-search response, or None when every entry succeeded."""
+    return next((entry for entry in responses["responses"] if "error" in entry), None)
+
+
 def search_all_documents(func):
+    """Fetch every page of a search when no explicit `size` is given."""
+
     def wrap(*args, **kwargs):
         status, result = func(*args, **kwargs)
-        if result["hits"]["total"]["value"] > dj_settings.MAX_SEARCHING_SIZE and not kwargs.get(
-            "size"
-        ):
-            from_ = dj_settings.MAX_SEARCHING_SIZE
-            for n in range(result["hits"]["total"]["value"] // dj_settings.MAX_SEARCHING_SIZE - 1):
-                kwargs["size"] = dj_settings.MAX_SEARCHING_SIZE
-                kwargs["from_"] = from_
-                status, new_chunk = func(*args, **kwargs)
-                if status is False:
-                    return status, new_chunk
-                result["hits"]["hits"].extend(new_chunk["hits"]["hits"])
-                from_ += dj_settings.MAX_SEARCHING_SIZE
+        if not status or kwargs.get("size"):
+            return status, result
+
+        for from_ in _next_page_offsets(result["hits"]["total"]["value"]):
+            kwargs["size"] = dj_settings.MAX_SEARCHING_SIZE
+            kwargs["from_"] = from_
+            status, new_chunk = func(*args, **kwargs)
+            if not status:
+                return status, new_chunk
+            result["hits"]["hits"].extend(new_chunk["hits"]["hits"])
         return status, result
 
     return wrap
 
 
 def msearch_all_documents(func):
+    """
+    Fetch every page of a multi-search when no explicit `size` is given, following the response
+    with the most hits. A failed entry in any response fails the whole call with that entry.
+    """
+
     def wrap(*args, **kwargs):
         status, responses = func(*args, **kwargs)
+        if not status:
+            return status, responses
+        error = _msearch_error(responses)
+        if error is not None:
+            return False, error
+        if kwargs.get("size"):
+            return status, responses
 
-        biggest_number_documents = -1
-        for _ in responses["responses"]:
-            hits_total = _["hits"]["total"]["value"]
-            if (
-                hits_total > dj_settings.MAX_SEARCHING_SIZE
-                and hits_total > biggest_number_documents
-            ):
-                biggest_number_documents = hits_total
-
-        if biggest_number_documents > 0 and not kwargs.get("size"):
-            from_ = dj_settings.MAX_SEARCHING_SIZE
-            for _ in range(biggest_number_documents // dj_settings.MAX_SEARCHING_SIZE):
-                kwargs["size"] = dj_settings.MAX_SEARCHING_SIZE
-                kwargs["from_"] = from_
-                status, new_chunk = func(*args, **kwargs)
-                if status is False:
-                    return status, new_chunk
-
-                for index, chunk in enumerate(new_chunk["responses"]):
-                    responses["responses"][index]["hits"]["hits"].extend(chunk["hits"]["hits"])
-
-                from_ += dj_settings.MAX_SEARCHING_SIZE
+        most_hits = max(
+            (response["hits"]["total"]["value"] for response in responses["responses"]),
+            default=0,
+        )
+        for from_ in _next_page_offsets(most_hits):
+            kwargs["size"] = dj_settings.MAX_SEARCHING_SIZE
+            kwargs["from_"] = from_
+            status, new_chunk = func(*args, **kwargs)
+            if not status:
+                return status, new_chunk
+            error = _msearch_error(new_chunk)
+            if error is not None:
+                return False, error
+            for index, chunk in enumerate(new_chunk["responses"]):
+                responses["responses"][index]["hits"]["hits"].extend(chunk["hits"]["hits"])
 
         return status, responses
 
