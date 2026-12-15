@@ -3,6 +3,7 @@ import typing
 import requests
 import warnings
 import enum
+from urllib.parse import urlparse
 
 import opensearchpy
 from opensearchpy.helpers import update_by_query, scan
@@ -50,7 +51,7 @@ class QueryTypeEnum(enum.Enum):
         return tuple((i.name, i.value) for i in cls)
 
 
-class QueryBuilderError(BaseException):
+class QueryBuilderError(Exception):
     pass
 
 
@@ -262,13 +263,19 @@ def msearch_all_documents(func):
 class OpenSearchClient:
     def __init__(self):
         self.__host = dj_settings.AWS_OPENSEARCH_HOST
-        self.__client = opensearchpy.OpenSearch(
-            hosts=[self.__host],
-            use_ss=True,
-            verify_certs=False,
-            ssl_assert_hostname=False,
-            ssl_show_warn=False,
-        )
+        self.__client = opensearchpy.OpenSearch(hosts=[self.__host], **self._tls_options())
+
+    def _tls_options(self) -> typing.Dict:
+        """
+        TLS follows the host's scheme: https hosts use TLS, http hosts (local docker) do not.
+        Certificates are verified unless AWS_OPENSEARCH_VERIFY_CERTS is turned off.
+        """
+        options = {"use_ssl": urlparse(self.__host).scheme == "https"}
+        if dj_settings.AWS_OPENSEARCH_VERIFY_CERTS:
+            options["verify_certs"] = True
+        else:
+            options.update(verify_certs=False, ssl_assert_hostname=False, ssl_show_warn=False)
+        return options
 
     def create_index(
         self, index_name: str, index_settings: typing.Dict = None
@@ -321,7 +328,7 @@ class OpenSearchClient:
 
         See https://opensearch.org/docs/latest/api-reference/index-apis/close-index/
         """
-        raise NotImplemented
+        raise NotImplementedError
 
     def open_index(self, index_name: str) -> typing.Any:
         """
@@ -329,7 +336,7 @@ class OpenSearchClient:
 
         See https://opensearch.org/docs/latest/api-reference/index-apis/open-index/
         """
-        raise NotImplemented
+        raise NotImplementedError
 
     def clone_index(self, source_index_name: str, target_index_name: str) -> typing.Any:
         """
@@ -438,7 +445,7 @@ class OpenSearchClient:
 
         See https://opensearch.org/docs/latest/api-reference/document-apis/get-documents/
         """
-        raise NotImplemented
+        raise NotImplementedError
 
     @search_all_documents
     def get_documents(
@@ -510,7 +517,7 @@ class OpenSearchClient:
 
         See https://opensearch.org/docs/latest/api-reference/document-apis/update-document/
         """
-        raise NotImplemented
+        raise NotImplementedError
 
     def delete_document(self, index_name: str, document_id: str) -> typing.Any:
         """
@@ -518,7 +525,7 @@ class OpenSearchClient:
 
         See https://opensearch.org/docs/latest/api-reference/document-apis/delete-document/
         """
-        raise NotImplemented
+        raise NotImplementedError
 
     def bulk(self, bulk_format_body: typing.List[typing.Dict]) -> typing.Tuple[bool, dict]:
         """
@@ -585,13 +592,16 @@ class OpenSearchClient:
             body += json.dumps({"index": idx}) + "\n"
             parameters = query_parameters[i]
             parameters_kwargs = parameters.pop("kwargs", {})
-            query = QueryBuilder.build(
-                query_type[i],
-                parameters,
-                size=size,
-                from_=from_,
-                **parameters_kwargs,
-            )
+            try:
+                query = QueryBuilder.build(
+                    query_type[i],
+                    parameters,
+                    size=size,
+                    from_=from_,
+                    **parameters_kwargs,
+                )
+            except QueryBuilderError as exc:
+                return False, exc.args[0]
 
             if kwargs.get("highlight", []):
                 query.update({"highlight": kwargs.get("highlight")[i]})

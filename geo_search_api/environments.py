@@ -28,6 +28,7 @@ class Environment:
         DEBUG=(bool, True),
         AWS_LOAD_BALANCER_URL=(str, ""),
         SHOW_TOPICS_MANAGEMENT_API=(bool, True),
+        AWS_OPENSEARCH_VERIFY_CERTS=(bool, True),
     )
     current_environment = PossibleEnvironments(
         env("CURRENT_ENVIRONMENT", default=PossibleEnvironments.LOCAL_UNIT_TESTS.value)
@@ -47,6 +48,7 @@ class Environment:
         ]
 
         self.aws_opensearch_host = ""
+        self.aws_opensearch_verify_certs = self.env("AWS_OPENSEARCH_VERIFY_CERTS")
 
         self.debug = self.current_environment.value != PossibleEnvironments.PROD.value
 

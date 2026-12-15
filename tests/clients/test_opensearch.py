@@ -731,3 +731,86 @@ class TestOpenSearchClientProxy:
         )
         assert result.status_code == 201
         assert result.data == {"data": {"ok": True}}
+
+
+class TestOpenSearchClientConnection:
+    @pytest.fixture
+    def opensearch_cls(self, mocker):
+        return mocker.patch("clients.opensearch.opensearchpy.OpenSearch")
+
+    def test_https_host_uses_tls_and_verifies_certificates_by_default(
+        self, settings, opensearch_cls
+    ):
+        settings.AWS_OPENSEARCH_HOST = "https://search-geo.us-east-1.es.amazonaws.com:443"
+        OpenSearchClient()
+        opensearch_cls.assert_called_once_with(
+            hosts=["https://search-geo.us-east-1.es.amazonaws.com:443"],
+            use_ssl=True,
+            verify_certs=True,
+        )
+
+    def test_http_host_does_not_use_tls(self, settings, opensearch_cls):
+        settings.AWS_OPENSEARCH_HOST = "http://geo_search_opensearch:9200"
+        OpenSearchClient()
+        assert opensearch_cls.call_args.kwargs["use_ssl"] is False
+
+    def test_certificate_checks_can_be_turned_off(self, settings, opensearch_cls):
+        settings.AWS_OPENSEARCH_HOST = "https://opensearch.internal:9200"
+        settings.AWS_OPENSEARCH_VERIFY_CERTS = False
+        OpenSearchClient()
+        opensearch_cls.assert_called_once_with(
+            hosts=["https://opensearch.internal:9200"],
+            use_ssl=True,
+            verify_certs=False,
+            ssl_assert_hostname=False,
+            ssl_show_warn=False,
+        )
+
+    def test_no_misspelled_tls_flag_is_passed(self, settings, opensearch_cls):
+        settings.AWS_OPENSEARCH_HOST = "https://opensearch.internal:9200"
+        OpenSearchClient()
+        assert "use_ss" not in opensearch_cls.call_args.kwargs
+
+    def test_verify_certs_defaults_to_true_in_settings(self):
+        assert dj_settings.AWS_OPENSEARCH_VERIFY_CERTS is True
+
+
+class TestOpenSearchClientNotImplemented:
+    @pytest.mark.parametrize(
+        "method, args",
+        [
+            ("close_index", ("idx",)),
+            ("open_index", ("idx",)),
+            ("get_document", ("idx", "1")),
+            ("update_document", ("idx", "1", {})),
+            ("delete_document", ("idx", "1")),
+        ],
+    )
+    def test_unimplemented_methods_raise_not_implemented_error(self, os_client, method, args):
+        client, backend = os_client
+        with pytest.raises(NotImplementedError):
+            getattr(client, method)(*args)
+        assert not backend.method_calls
+
+
+class TestQueryBuilderErrorHandling:
+    def test_query_builder_error_is_an_exception(self):
+        assert issubclass(QueryBuilderError, Exception)
+
+    def test_query_builder_error_is_caught_by_except_exception(self):
+        try:
+            QueryBuilder.build(QueryTypeEnum.TERM, {"unknown": 1})
+        except Exception as exc:
+            caught = exc
+        assert isinstance(caught, QueryBuilderError)
+
+    def test_multi_search_reports_query_builder_errors_without_calling_the_cluster(self, os_client):
+        client, backend = os_client
+        status, error = client.multi_search(
+            ["a", "b"],
+            [QueryTypeEnum.MATCH_ALL, QueryTypeEnum.TERM],
+            [{}, {"unknown": 1}],
+        )
+        assert status is False
+        assert "unexpected keyword argument" in error
+        backend.msearch.assert_not_called()

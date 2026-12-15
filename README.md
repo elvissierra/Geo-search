@@ -35,7 +35,8 @@ https://docs.docker.com/compose/environment-variables/
 - DB_NAME - postgresql database name
 - DB_USERNAME - aws secret arn where database username is stored
 - DB_PASSWORD - aws secret arn where database password is stored
-- AWS_OPENSEARCH_HOST - opensearch database host
+- AWS_OPENSEARCH_HOST - opensearch database host; an `https://` host connects over TLS, an `http://` host does not
+- AWS_OPENSEARCH_VERIFY_CERTS - verify the opensearch TLS certificate and hostname (default `true`; set `false` only for a self-signed cluster)
 - CLOUDWATCH_LOG_GROUP - aws cloudwatch log group name
 - CLOUDWATCH_STREAM_NAME - aws cloudwatch log stream name
 - AUTH0_DOMAIN - Auth0 domain

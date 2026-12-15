@@ -18,6 +18,7 @@ CURRENT_ENVIRONMENT = environment.current_environment
 
 AWS_REGION_NAME = environment.aws_region_name
 AWS_OPENSEARCH_HOST = environment.aws_opensearch_host
+AWS_OPENSEARCH_VERIFY_CERTS = environment.aws_opensearch_verify_certs
 AWS_SERVICE_NAME = environment.aws_service_name
 PROJECT_NAME = environment.project_name
 
