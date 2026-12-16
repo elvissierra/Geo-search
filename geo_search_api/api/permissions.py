@@ -4,6 +4,7 @@ from geo_search_api.apps.notes.models import Note, Comment
 from geo_search_api.apps.ideas.models import Idea
 
 RESTRICTED_STAGES = ["Evaluation", "Closed"]
+ADMIN_ROLE = "admin"
 
 
 class Permission(BasePermission):
@@ -50,3 +51,16 @@ class IsIdeaOwner(Permission):
                 return idea_queryset.filter(owner=request.user["id"]).exists()
             raise NotFound
         return False
+
+
+class IsAdmin(Permission):
+    """
+    Allow only users whose token carries the admin role (Auth0 `permissions` claim).
+    """
+
+    def has_permission(self, request, view):
+        if not self.is_authenticated(request):
+            return False
+        user = request.user
+        roles = user.get("roles") if isinstance(user, dict) else None
+        return ADMIN_ROLE in (roles or [])

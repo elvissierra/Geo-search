@@ -5,7 +5,7 @@ Main Geo Search service API backend.
 - api/health_check/ - endpoint for checking service health.
 - api/notes/ - endpoint for working with Post, Idea, Comment entities.
 - api/storage/ - endpoint for working with s3 bucket presigned urls.
-- api/opensearch/ - endpoint for working with OpenSearch inside project AWS VPC.
+- api/opensearch/ - raw proxy to OpenSearch inside the project AWS VPC; admin role only, and read-only (GET) in dev, stage and prod.
 - api/swagger/ - endpoint with swagger API documentation (works in all environments except PROD)
 
 ## Environment Variables
