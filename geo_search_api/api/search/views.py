@@ -1,5 +1,6 @@
 import copy
 
+from rest_framework import exceptions as drf_exceptions
 from rest_framework import views as drf_views
 from rest_framework import response as drf_response
 from rest_framework import status as drf_status
@@ -36,14 +37,44 @@ from geo_search_api.api.search.swagger_examples import (
 )
 
 
+# Characters the query_string parser reads as syntax. Each one is backslash-escaped so the
+# user's text is matched literally. The space is included so the whole-phrase term stays a
+# single term. "<" and ">" cannot be escaped (they start range queries), so they are dropped.
+QUERY_STRING_RESERVED = frozenset('\\+-=&|!(){}[]^"~*?:/ ')
+QUERY_STRING_UNESCAPABLE = frozenset("<>")
+
+
+def escape_query_string(text: str) -> str:
+    """
+    Make free text safe to embed in an OpenSearch query_string query
+    """
+    return "".join(f"\\{c}" if c in QUERY_STRING_RESERVED else c for c in text)
+
+
 class SearchViewMixin:
     @staticmethod
     def _prepare_query(query: str) -> str:
         """
-        Split the query by whitespace and add an operator OR
+        Build a query_string query from free user text.
+
+        One word becomes a prefix match: `well*`. Several words become the whole phrase as a
+        substring match, OR-ed with a prefix match per word: `*big\\ well* OR big* OR well*`.
+        Reserved characters are escaped, so the text can never add fields, operators, groups,
+        regexes or wildcards of its own.
         """
-        _ = query.strip()
-        return " OR ".join([f"*{_}*"] + [f"{_}*" for _ in _.split(" ")]) if " " in _ else f"{_}*"
+        terms = [
+            "".join(c for c in word if c not in QUERY_STRING_UNESCAPABLE) for word in query.split()
+        ]
+        terms = [term for term in terms if term]
+        if not terms:
+            raise drf_exceptions.ValidationError(
+                {"query": ["The query has no searchable characters."]}
+            )
+
+        prefixes = [f"{escape_query_string(term)}*" for term in terms]
+        if len(terms) == 1:
+            return prefixes[0]
+        return " OR ".join([f"*{escape_query_string(' '.join(terms))}*"] + prefixes)
 
 
 class SearchGetView(drf_views.APIView):

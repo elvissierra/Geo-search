@@ -1,13 +1,18 @@
 import copy
 from unittest.mock import call
+from urllib.parse import urlencode
+
+import pytest
 
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.reverse import reverse
 from django import test as dj_test
 
 from tests.test_data import TEST_OPENSEARCH_RESPONSE, TEST_URL
 from clients.opensearch import QueryTypeEnum
 from geo_search_api.api.search.constants import DOCUMENT_FIELD_NAME, SEARCH_MULTI_MAP
+from geo_search_api.api.search.views import SearchViewMixin, escape_query_string
 
 
 class TestSearch:
@@ -949,42 +954,42 @@ class TestSearchDataScapeAutocomplete:
             query_parameters=[
                 {
                     "fields": [f"Name.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["Name"]},
                 },
                 {
                     "fields": [f"well_name.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["well_name"]},
                 },
                 {
                     "fields": [f"uwi.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["uwi"]},
                 },
                 {
                     "fields": [f"operator.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["operator"]},
                 },
                 {
                     "fields": [f"region.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["region"]},
                 },
                 {
                     "fields": [f"document_name.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["document_name"]},
                 },
                 {
                     "fields": [f"document_name.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["document_name"]},
                 },
                 {
                     "fields": [f"country.{DOCUMENT_FIELD_NAME}"],
-                    "query": "*super test* OR super* OR test*",
+                    "query": "*super\\ test* OR super* OR test*",
                     "kwargs": {"_source": ["country"]},
                 },
             ],
@@ -1134,7 +1139,7 @@ class TestSearchDataScapeMulti:
             index=list(SEARCH_MULTI_MAP.keys()),
             query_type=[QueryTypeEnum.QUERY_STRING for _ in range(4)],
             query_parameters=[
-                {"query": "*super test* OR super* OR test*", "fields": o.get("fields")}
+                {"query": "*super\\ test* OR super* OR test*", "fields": o.get("fields")}
                 for _, o in SEARCH_MULTI_MAP.items()
             ],
             size=100,
@@ -1169,3 +1174,95 @@ class TestSearchDataScapeMulti:
             size=100,
             highlight=[o.get("highlight") for _, o in SEARCH_MULTI_MAP.items()],
         )
+
+
+class TestPrepareQuery:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("supertest", "supertest*"),
+            ("  supertest\t", "supertest*"),
+            ("super test", "*super\\ test* OR super* OR test*"),
+            # Repeated whitespace used to produce an empty term, i.e. a bare `*` match-all.
+            ("super   test", "*super\\ test* OR super* OR test*"),
+            ("super\ttest", "*super\\ test* OR super* OR test*"),
+            # Field targeting: `name:x` must not search the `name` field.
+            ("name:x", "name\\:x*"),
+            # Grouping and boolean syntax is literal text, not query structure.
+            ("(a OR b)", "*\\(a\\ OR\\ b\\)* OR \\(a* OR OR* OR b\\)*"),
+            (
+                "a && b || !c",
+                "*a\\ \\&\\&\\ b\\ \\|\\|\\ \\!c* OR a* OR \\&\\&* OR b* OR \\|\\|* OR \\!c*",
+            ),
+            # An unbalanced quote used to make OpenSearch reject the whole request.
+            ('5" casing', '*5\\"\\ casing* OR 5\\"* OR casing*'),
+            # User wildcards, regex, fuzzy, boost and escapes are escaped too.
+            ("we?l*", "we\\?l\\**"),
+            ("/we.*/", "\\/we.\\*\\/*"),
+            ("well~2^5", "well\\~2\\^5*"),
+            ("a\\b", "a\\\\b*"),
+            ("x-1 +y =z", "*x\\-1\\ \\+y\\ \\=z* OR x\\-1* OR \\+y* OR \\=z*"),
+            ("[1 TO 5]", "*\\[1\\ TO\\ 5\\]* OR \\[1* OR TO* OR 5\\]*"),
+            ("{a}", "\\{a\\}*"),
+            # "<" and ">" cannot be escaped, so they are dropped.
+            ("<well>", "well*"),
+            ("> well", "well*"),
+            ("well-01 <2", "*well\\-01\\ 2* OR well\\-01* OR 2*"),
+        ],
+    )
+    def test_prepare_query_positive_scenario(self, text, expected):
+        assert SearchViewMixin._prepare_query(text) == expected
+
+    @pytest.mark.parametrize("text", ["", "   ", "<>", "< >", "\t<<\n"])
+    def test_prepare_query_without_searchable_text_negative_scenario(self, text):
+        with pytest.raises(ValidationError) as exc:
+            SearchViewMixin._prepare_query(text)
+        assert "query" in exc.value.detail
+
+    def test_escape_query_string_positive_scenario(self):
+        assert escape_query_string('+-=&|!(){}[]^"~*?:\\/ x') == (
+            '\\+\\-\\=\\&\\|\\!\\(\\)\\{\\}\\[\\]\\^\\"\\~\\*\\?\\:\\\\\\/\\ x'
+        )
+
+
+class TestSearchQueryEscaping:
+    autocomplete_uri = reverse("SearchDataScapeAutocompleteGet")
+    multi_uri = reverse("SearchDataScapeMultiGet")
+
+    @pytest.fixture
+    def mocked_multi_search(self, mocker):
+        mocker.patch(
+            "geo_search_api.api.search.serializers.SearchDataScapeAutocompleteResponseSerializer.to_representation",
+            return_value={},
+        )
+        mocker.patch(
+            "geo_search_api.api.search.serializers.SearchDataScapeMultiResponseSerializer.to_representation",
+            return_value={},
+        )
+        mocker.patch("clients.opensearch.OpenSearchClient.exists_index", return_value=True)
+        return mocker.patch(
+            "clients.opensearch.OpenSearchClient.multi_search", return_value=(True, {})
+        )
+
+    @pytest.mark.parametrize("uri_name", ["autocomplete_uri", "multi_uri"])
+    @dj_test.override_settings(AWS_OPENSEARCH_HOST="http://opensearch.localhost:9200")
+    def test_reserved_characters_are_escaped_positive_scenario(
+        self, mocked_multi_search, test_app, uri_name
+    ):
+        response = test_app.get(
+            getattr(self, uri_name), QUERY_STRING=urlencode({"query": 'uwi:"05-123 (x'})
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        queries = {p["query"] for p in mocked_multi_search.call_args.kwargs["query_parameters"]}
+        assert queries == {'*uwi\\:\\"05\\-123\\ \\(x* OR uwi\\:\\"05\\-123* OR \\(x*'}
+
+    @pytest.mark.parametrize("uri_name", ["autocomplete_uri", "multi_uri"])
+    @dj_test.override_settings(AWS_OPENSEARCH_HOST="http://opensearch.localhost:9200")
+    def test_without_searchable_characters_negative_scenario(
+        self, mocked_multi_search, test_app, uri_name
+    ):
+        response = test_app.get(getattr(self, uri_name), QUERY_STRING=urlencode({"query": "<>"}))
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "query" in response.json()
+        assert not mocked_multi_search.called
