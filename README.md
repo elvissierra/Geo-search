@@ -28,8 +28,12 @@ https://docs.docker.com/compose/environment-variables/
 "stage"
 "prod"
 ```
-- AWS_LOAD_BALANCER_URL - load balancer public url (needs because of CORS)
-- DJANGO_SECRET_KEY - secret key (required for production environment)
+- AWS_LOAD_BALANCER_URL - load balancer public url; its hostname is added to Django's allowed hosts
+- DJANGO_ALLOWED_HOSTS - extra comma-separated hostnames to serve (e.g. a custom domain); `*` is refused in dev, stage and prod
+- CORS_ALLOWED_ORIGINS - comma-separated browser origins (e.g. `https://app.example.com`) allowed to call the API in dev, stage and prod; `*` is refused there. Local environments allow any origin
+- DJANGO_SECRET_KEY - in dev, stage and prod, the aws secret arn where the secret key is stored; locally, the key itself (optional, a development-only key is used when unset)
+
+In dev, stage and prod the service refuses to start when the secret key is missing or is a `django-insecure-` development key, or when neither AWS_LOAD_BALANCER_URL nor DJANGO_ALLOWED_HOSTS gives a host.
 - DB_HOST - postgresql database host
 - DB_PORT - postgresql database port
 - DB_NAME - postgresql database name

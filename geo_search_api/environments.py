@@ -2,11 +2,19 @@ import os.path
 import socket
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlparse
 
 import boto3
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 from utils import SecretManager
+
+# Used only when DJANGO_SECRET_KEY is unset in a local, docker or CI environment.
+# Deployed environments refuse any key with Django's "django-insecure-" prefix.
+INSECURE_LOCAL_SECRET_KEY = "django-insecure-local-development-only-never-deploy-this-key"
+INSECURE_SECRET_KEY_PREFIX = "django-insecure-"
+WILDCARD = "*"
 
 
 class PossibleEnvironments(Enum):
@@ -40,8 +48,13 @@ class Environment:
         self.project_name = "geo-search-api"
         self.root_urlconf = "geo_search_api.urls"
         self.wsgi_application = "geo_search_api.wsgi.application"
-        self.secret_key = "django-insecure-mrq7$!7yt3rrc=e6#*4m)h1c84cov%83tm35j5xt^_ro9(&j2i"
+        # Each environment family sets its own key: local ones may fall back to
+        # INSECURE_LOCAL_SECRET_KEY, deployed ones must load a real key or fail.
+        self.secret_key = ""
+        # Local environments accept any origin; deployed ones replace this with
+        # the explicit CORS_ALLOWED_ORIGINS list (see OnClusterApplication).
         self.cors_allow_all_origins = True
+        self.cors_allowed_origins = []
         self.cors_allow_credentials = True
         self.cors_allow_headers = [
             "x-case",
@@ -52,12 +65,8 @@ class Environment:
 
         self.debug = self.current_environment.value != PossibleEnvironments.PROD.value
 
-        self.allowed_hosts = [
-            "localhost",
-            "0.0.0.0",
-            "127.0.0.1",
-            self.env("AWS_LOAD_BALANCER_URL"),
-        ]
+        self.configured_hosts = self._configured_hosts()
+        self.allowed_hosts = ["localhost", "0.0.0.0", "127.0.0.1", *self.configured_hosts]
 
         self.installed_apps = [
             "corsheaders",
@@ -188,6 +197,24 @@ class Environment:
             "MAX_TERMS_AGGREGATION_CLUSTERS", default=30000
         )
 
+    def _env_list(self, name: str) -> list[str]:
+        """Comma-separated env variable as a list, with blanks and whitespace dropped."""
+        return [item.strip() for item in self.env(name, default="").split(",") if item.strip()]
+
+    def _configured_hosts(self) -> list[str]:
+        """Public hosts: the load balancer's hostname plus DJANGO_ALLOWED_HOSTS."""
+        hosts = []
+        load_balancer_url = self.env("AWS_LOAD_BALANCER_URL").strip()
+        if load_balancer_url:
+            if "://" not in load_balancer_url:
+                load_balancer_url = f"//{load_balancer_url}"
+            hosts.append(urlparse(load_balancer_url).hostname or "")
+        hosts.extend(self._env_list("DJANGO_ALLOWED_HOSTS"))
+        return [host for host in hosts if host]
+
+    def _local_secret_key(self) -> str:
+        return self.env("DJANGO_SECRET_KEY", default="") or INSECURE_LOCAL_SECRET_KEY
+
     @staticmethod
     def create_env():
         """
@@ -215,6 +242,7 @@ class Environment:
 class CIEnvironment(Environment):
     def __init__(self):
         super().__init__()
+        self.secret_key = self._local_secret_key()
         self.databases = {
             "default": {
                 "ENGINE": "django.db.backends.postgresql",
@@ -234,11 +262,13 @@ class CIEnvironment(Environment):
 class Local(Environment):
     def __init__(self):
         super().__init__()
+        self.secret_key = self._local_secret_key()
 
 
 class Docker(Environment):
     def __init__(self):
         super().__init__()
+        self.secret_key = self._local_secret_key()
         self.databases = {
             "default": {
                 "ENGINE": "django.db.backends.postgresql",
@@ -337,6 +367,37 @@ class OnClusterApplication(OnCluster):
         self.auth0_domain = self.env("AUTH0_DOMAIN")
         self.auth0_issuer = self.env("AUTH0_ISSUER")
         self.auth0_api_audience = self.env("AUTH0_API_AUDIENCE")
+        self._set_cors_origins()
+        self._require_secure_settings()
+
+    def _set_cors_origins(self):
+        self.cors_allow_all_origins = False
+        self.cors_allowed_origins = self._env_list("CORS_ALLOWED_ORIGINS")
+
+    def _require_secure_settings(self):
+        """Fail at startup instead of serving with an unsafe or missing value."""
+        environment = self.current_environment.value
+        if not isinstance(self.secret_key, str) or not self.secret_key.strip():
+            raise ImproperlyConfigured(
+                f"{environment}: DJANGO_SECRET_KEY must point to a non-empty secret string."
+            )
+        if self.secret_key.startswith(INSECURE_SECRET_KEY_PREFIX):
+            raise ImproperlyConfigured(
+                f"{environment}: DJANGO_SECRET_KEY holds an insecure development key."
+            )
+        if not self.configured_hosts:
+            raise ImproperlyConfigured(
+                f"{environment}: set AWS_LOAD_BALANCER_URL or DJANGO_ALLOWED_HOSTS."
+            )
+        if WILDCARD in self.allowed_hosts:
+            raise ImproperlyConfigured(
+                f"{environment}: AWS_LOAD_BALANCER_URL and DJANGO_ALLOWED_HOSTS"
+                " may not contain the '*' wildcard."
+            )
+        if WILDCARD in self.cors_allowed_origins:
+            raise ImproperlyConfigured(
+                f"{environment}: CORS_ALLOWED_ORIGINS may not contain the '*' wildcard."
+            )
 
     def _set_secret_key(self):
         secrets_manager = SecretManager()

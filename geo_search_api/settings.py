@@ -23,6 +23,7 @@ AWS_SERVICE_NAME = environment.aws_service_name
 PROJECT_NAME = environment.project_name
 
 CORS_ALLOW_ALL_ORIGINS = environment.cors_allow_all_origins
+CORS_ALLOWED_ORIGINS = environment.cors_allowed_origins
 CORS_ALLOW_CREDENTIALS = environment.cors_allow_credentials
 CORS_ALLOW_HEADERS = list(default_headers) + environment.cors_allow_headers
 
@@ -37,7 +38,7 @@ SECRET_KEY = environment.secret_key
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = environment.debug
 
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = environment.allowed_hosts
 
 
 # Application definition

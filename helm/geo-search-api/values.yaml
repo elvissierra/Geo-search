@@ -16,6 +16,8 @@ application:
   opensearch:
     host: opensearchHost
   djangoSecretKey: djangoSecretKey
+  allowedHosts: ""         # comma-separated extra hosts; "*" is refused
+  corsAllowedOrigins: ""   # comma-separated browser origins; "*" is refused
   showTopicsManagementApi: showTopicsManagementApi
   db:
     host: host
