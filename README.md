@@ -46,6 +46,8 @@ In dev, stage and prod the service refuses to start when the secret key is missi
 - AUTH0_DOMAIN - Auth0 domain
 - AUTH0_ISSUER - Auth0 issuer
 - AUTH0_API_AUDIENCE - Auth0 API audience
+- AUTH0_JWKS_CACHE_TTL - seconds the Auth0 signing keys (`jwks.json`) are cached per process (default `600`); a token with an unknown key id triggers an early refetch, at most once every 30 seconds
+- AUTH0_JWKS_TIMEOUT - timeout in seconds for fetching the Auth0 signing keys (default `5`); if Auth0 can't be reached, cached keys keep being used, and with none cached yet the API answers 503
 
 ## Run the project
 

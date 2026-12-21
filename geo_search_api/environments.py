@@ -37,6 +37,8 @@ class Environment:
         AWS_LOAD_BALANCER_URL=(str, ""),
         SHOW_TOPICS_MANAGEMENT_API=(bool, True),
         AWS_OPENSEARCH_VERIFY_CERTS=(bool, True),
+        AUTH0_JWKS_CACHE_TTL=(int, 600),
+        AUTH0_JWKS_TIMEOUT=(float, 5.0),
     )
     current_environment = PossibleEnvironments(
         env("CURRENT_ENVIRONMENT", default=PossibleEnvironments.LOCAL_UNIT_TESTS.value)
@@ -154,6 +156,8 @@ class Environment:
         self.auth0_issuer = ""
         self.auth0_api_audience = ""
         self.auth0_algorithms = ["RS256"]
+        self.auth0_jwks_cache_ttl = self.env("AUTH0_JWKS_CACHE_TTL")
+        self.auth0_jwks_timeout = self.env("AUTH0_JWKS_TIMEOUT")
 
         self.spectacular_settings = {
             "TITLE": self.project_name,

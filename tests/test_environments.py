@@ -107,6 +107,26 @@ class TestSettings:
         assert settings.SECRET_KEY
 
 
+class TestAuth0JwksSettings:
+    def test_defaults(self, clean_env, monkeypatch):
+        monkeypatch.delenv("AUTH0_JWKS_CACHE_TTL", raising=False)
+        monkeypatch.delenv("AUTH0_JWKS_TIMEOUT", raising=False)
+        environment = LocalDockerEnvironment()
+        assert environment.auth0_jwks_cache_ttl == 600
+        assert environment.auth0_jwks_timeout == 5.0
+
+    def test_values_from_env_are_cast(self, clean_env, monkeypatch):
+        monkeypatch.setenv("AUTH0_JWKS_CACHE_TTL", "120")
+        monkeypatch.setenv("AUTH0_JWKS_TIMEOUT", "2.5")
+        environment = LocalDockerEnvironment()
+        assert environment.auth0_jwks_cache_ttl == 120
+        assert environment.auth0_jwks_timeout == 2.5
+
+    def test_settings_expose_the_values(self):
+        assert isinstance(settings.AUTH0_JWKS_CACHE_TTL, int)
+        assert isinstance(settings.AUTH0_JWKS_TIMEOUT, float)
+
+
 class TestLocalEnvironments:
     @pytest.mark.parametrize("environment_class", LOCAL_ENVIRONMENT_CLASSES)
     def test_insecure_key_only_when_none_is_given(self, clean_env, environment_class):

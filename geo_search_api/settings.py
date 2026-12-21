@@ -82,6 +82,8 @@ AUTH0_DOMAIN = environment.auth0_domain
 AUTH0_ISSUER = environment.auth0_issuer
 AUTH0_API_AUDIENCE = environment.auth0_api_audience
 AUTH0_ALGORITHMS = environment.auth0_algorithms
+AUTH0_JWKS_CACHE_TTL = environment.auth0_jwks_cache_ttl
+AUTH0_JWKS_TIMEOUT = environment.auth0_jwks_timeout
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/4.1/howto/static-files/

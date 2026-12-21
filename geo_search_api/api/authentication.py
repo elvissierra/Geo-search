@@ -1,10 +1,102 @@
 import json
+import logging
+import threading
+import time
+
 import jwt
 import requests
 from django.conf import settings
 from jwt.exceptions import DecodeError
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from geo_search_api.api.exceptions import InvalidTokenException
+from geo_search_api.api.exceptions import (
+    AuthenticationUnavailableException,
+    InvalidTokenException,
+)
+
+logger = logging.getLogger(__name__)
+
+JWKS_PATH = ".well-known/jwks.json"
+# Minimum seconds between two JWKS fetch attempts (see JwksCache).
+JWKS_MIN_REFRESH_INTERVAL = 30
+
+
+class JwksError(Exception):
+    """The JWKS document could not be fetched or parsed."""
+
+
+class JwksCache:
+    """
+    Process-wide cache of the Auth0 signing keys, keyed by key id.
+
+    Keys are fetched with a timeout and kept for AUTH0_JWKS_CACHE_TTL seconds. A token whose key id
+    is not cached triggers a refetch (key rotation). Fetch attempts are at least
+    JWKS_MIN_REFRESH_INTERVAL seconds apart, so neither unknown key ids nor an Auth0 outage turn
+    every request into a call to Auth0. If a refetch fails, the keys already cached keep being
+    used; if no fetch has ever succeeded, authentication answers 503.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.clear()
+
+    def clear(self):
+        self._keys = {}
+        self._fetched_at = None
+        self._last_attempt_at = None
+
+    def get_key(self, kid):
+        with self._lock:
+            now = time.monotonic()
+            stale = self._is_expired(now) or kid not in self._keys
+            if stale and self._can_refresh(now):
+                self._refresh(now)
+            if self._fetched_at is None:
+                raise AuthenticationUnavailableException()
+            return self._keys.get(kid)
+
+    def _is_expired(self, now):
+        return self._fetched_at is None or now - self._fetched_at >= settings.AUTH0_JWKS_CACHE_TTL
+
+    def _can_refresh(self, now):
+        return (
+            self._last_attempt_at is None
+            or now - self._last_attempt_at >= JWKS_MIN_REFRESH_INTERVAL
+        )
+
+    def _refresh(self, now):
+        self._last_attempt_at = now
+        try:
+            keys = self._fetch()
+        except JwksError as error:
+            logger.warning("Could not refresh Auth0 signing keys: %s", error)
+            return
+        self._keys = keys
+        self._fetched_at = now
+
+    @staticmethod
+    def _fetch():
+        try:
+            response = requests.get(
+                settings.AUTH0_DOMAIN + JWKS_PATH, timeout=settings.AUTH0_JWKS_TIMEOUT
+            )
+            response.raise_for_status()
+            jwks = response.json()
+            return {
+                key["kid"]: jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key))
+                for key in jwks["keys"]
+                if "kid" in key
+            }
+        except (
+            requests.RequestException,
+            jwt.PyJWTError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as error:
+            raise JwksError(f"{type(error).__name__}: {error}") from error
+
+
+jwks_cache = JwksCache()
 
 
 class Auth0TokenAuthentication(BaseAuthentication):
@@ -49,18 +141,17 @@ class Auth0TokenAuthentication(BaseAuthentication):
 
     def validate_token(self, token):
         """
-        Check that auth0 token is valid for given domain and audience
+        Check that auth0 token is valid for given domain and audience.
+        The signing key comes from the cached Auth0 JWKS.
         """
-        resp = requests.get(settings.AUTH0_DOMAIN + ".well-known/jwks.json")
-        jwks = resp.json()
         try:
             unverified_header = jwt.get_unverified_header(token)
         except DecodeError:
             return {}, False
-        public_key = None
-        for key in jwks["keys"]:
-            if key["kid"] == unverified_header["kid"]:
-                public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key))
+        kid = unverified_header.get("kid")
+        if not kid:
+            return {}, False
+        public_key = jwks_cache.get_key(kid)
         if public_key is not None:
             return self.decode_token(token, public_key)
         return {}, False
