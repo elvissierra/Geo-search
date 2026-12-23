@@ -127,6 +127,64 @@ class TestAuth0JwksSettings:
         assert isinstance(settings.AUTH0_JWKS_TIMEOUT, float)
 
 
+OPENSEARCH_SIZE_DEFAULTS = {
+    "MAX_SEARCHING_SIZE": ("opensearch_max_searching_size", 10000),
+    "MAX_TERMS_AGGREGATION_SIZE": ("opensearch_max_terms_aggregation_size", 20000),
+    "MAX_TERMS_AGGREGATION_CLUSTERS": ("opensearch_max_terms_aggregation_clusters", 501),
+    "MAX_BUCKETS_AGGREGATION_SIZE": ("opensearch_max_buckets_aggregation_size", 30000),
+}
+
+
+class TestOpenSearchSizeSettings:
+    @pytest.fixture
+    def size_env(self, clean_env):
+        for name in OPENSEARCH_SIZE_DEFAULTS:
+            clean_env.delenv(name, raising=False)
+        return clean_env
+
+    def test_defaults(self, size_env):
+        environment = LocalDockerEnvironment()
+        for attribute, default in OPENSEARCH_SIZE_DEFAULTS.values():
+            assert getattr(environment, attribute) == default
+
+    @pytest.mark.parametrize("name", OPENSEARCH_SIZE_DEFAULTS)
+    def test_value_from_env_is_an_int(self, size_env, name):
+        size_env.setenv(name, " 1234 ")
+        attribute, _ = OPENSEARCH_SIZE_DEFAULTS[name]
+        value = getattr(LocalDockerEnvironment(), attribute)
+        assert value == 1234
+        assert type(value) is int
+
+    @pytest.mark.parametrize("name", OPENSEARCH_SIZE_DEFAULTS)
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_value_uses_the_default(self, size_env, name, blank):
+        size_env.setenv(name, blank)
+        attribute, default = OPENSEARCH_SIZE_DEFAULTS[name]
+        assert getattr(LocalDockerEnvironment(), attribute) == default
+
+    def test_bucket_size_reads_its_own_variable(self, size_env):
+        size_env.setenv("MAX_TERMS_AGGREGATION_CLUSTERS", "100")
+        environment = LocalDockerEnvironment()
+        assert environment.opensearch_max_terms_aggregation_clusters == 100
+        assert environment.opensearch_max_buckets_aggregation_size == 30000
+
+        size_env.setenv("MAX_BUCKETS_AGGREGATION_SIZE", "5000")
+        environment = LocalDockerEnvironment()
+        assert environment.opensearch_max_terms_aggregation_clusters == 100
+        assert environment.opensearch_max_buckets_aggregation_size == 5000
+
+    @pytest.mark.parametrize("name", OPENSEARCH_SIZE_DEFAULTS)
+    @pytest.mark.parametrize("value", ["ten", "10.5", "0", "-1", "1e3"])
+    def test_invalid_value_fails_startup(self, size_env, name, value):
+        size_env.setenv(name, value)
+        with pytest.raises(ImproperlyConfigured, match=f"{name} must be a positive integer"):
+            LocalDockerEnvironment()
+
+    def test_settings_expose_ints(self):
+        for name in OPENSEARCH_SIZE_DEFAULTS:
+            assert type(getattr(settings, name)) is int
+
+
 class TestLocalEnvironments:
     @pytest.mark.parametrize("environment_class", LOCAL_ENVIRONMENT_CLASSES)
     def test_insecure_key_only_when_none_is_given(self, clean_env, environment_class):

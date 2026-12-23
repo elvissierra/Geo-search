@@ -190,16 +190,29 @@ class Environment:
             "Idea": "geo_search_api.apps.ideas.models.Idea",
         }
 
-        self.opensearch_max_searching_size = self.env("MAX_SEARCHING_SIZE", default=10000)
-        self.opensearch_max_terms_aggregation_size = self.env(
-            "MAX_TERMS_AGGREGATION_SIZE", default=20000
+        self.opensearch_max_searching_size = self._env_positive_int("MAX_SEARCHING_SIZE", 10000)
+        self.opensearch_max_terms_aggregation_size = self._env_positive_int(
+            "MAX_TERMS_AGGREGATION_SIZE", 20000
         )
-        self.opensearch_max_terms_aggregation_clusters = self.env(
-            "MAX_TERMS_AGGREGATION_CLUSTERS", default=501
+        self.opensearch_max_terms_aggregation_clusters = self._env_positive_int(
+            "MAX_TERMS_AGGREGATION_CLUSTERS", 501
         )
-        self.opensearch_max_buckets_aggregation_size = self.env(
-            "MAX_TERMS_AGGREGATION_CLUSTERS", default=30000
+        self.opensearch_max_buckets_aggregation_size = self._env_positive_int(
+            "MAX_BUCKETS_AGGREGATION_SIZE", 30000
         )
+
+    def _env_positive_int(self, name: str, default: int) -> int:
+        """Positive integer env variable; unset or blank means `default`, anything else fails."""
+        raw = self.env.str(name, default="").strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value < 1:
+            raise ImproperlyConfigured(f"{name} must be a positive integer, got {raw!r}.")
+        return value
 
     def _env_list(self, name: str) -> list[str]:
         """Comma-separated env variable as a list, with blanks and whitespace dropped."""

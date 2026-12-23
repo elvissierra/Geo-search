@@ -41,6 +41,12 @@ In dev, stage and prod the service refuses to start when the secret key is missi
 - DB_PASSWORD - aws secret arn where database password is stored
 - AWS_OPENSEARCH_HOST - opensearch database host; an `https://` host connects over TLS, an `http://` host does not
 - AWS_OPENSEARCH_VERIFY_CERTS - verify the opensearch TLS certificate and hostname (default `true`; set `false` only for a self-signed cluster)
+- MAX_SEARCHING_SIZE - opensearch page size for searches and paged reads (default `10000`)
+- MAX_TERMS_AGGREGATION_SIZE - opensearch terms aggregation size (default `20000`)
+- MAX_TERMS_AGGREGATION_CLUSTERS - document ids returned per geo cluster (default `501`)
+- MAX_BUCKETS_AGGREGATION_SIZE - maximum geohash grid buckets (clusters) per request (default `30000`)
+
+The four size variables must be positive integers; a blank value means the default, and anything else stops the service at startup.
 - CLOUDWATCH_LOG_GROUP - aws cloudwatch log group name
 - CLOUDWATCH_STREAM_NAME - aws cloudwatch log stream name
 - AUTH0_DOMAIN - Auth0 domain
