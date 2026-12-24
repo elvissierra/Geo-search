@@ -814,3 +814,29 @@ class TestQueryBuilderErrorHandling:
         assert status is False
         assert "unexpected keyword argument" in error
         backend.msearch.assert_not_called()
+
+
+class TestOpenSearchClientPing:
+    def test_ping_passes_the_timeout_and_reports_a_live_cluster(self, os_client):
+        client, backend = os_client
+        backend.ping.return_value = True
+        assert client.ping(timeout=2) is True
+        backend.ping.assert_called_once_with(request_timeout=2)
+
+    def test_ping_reports_a_cluster_that_does_not_answer(self, os_client):
+        client, backend = os_client
+        backend.ping.return_value = False
+        assert client.ping(timeout=2) is False
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            opensearchpy.exceptions.ConnectionTimeout("TIMEOUT", "timed out", None),
+            opensearchpy.exceptions.ConnectionError("N/A", "refused", None),
+            opensearchpy.exceptions.ImproperlyConfigured("bad host"),
+        ],
+    )
+    def test_ping_never_raises_opensearch_errors(self, os_client, error):
+        client, backend = os_client
+        backend.ping.side_effect = error
+        assert client.ping(timeout=2) is False

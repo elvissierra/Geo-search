@@ -3,6 +3,8 @@ Main Geo Search service API backend.
 
 ## Endpoints
 - api/health_check/ - endpoint for checking service health.
+- api/health_check/cluster - liveness check without authentication; answers 200 while the process serves requests and never touches postgres or opensearch.
+- api/health_check/ready - readiness check without authentication; runs `SELECT 1` on postgres and pings opensearch (2 second timeout), and answers 200 when both respond or 503 naming the one that did not.
 - api/notes/ - endpoint for working with Post, Idea, Comment entities.
 - api/storage/ - endpoint for working with s3 bucket presigned urls.
 - api/opensearch/ - raw proxy to OpenSearch inside the project AWS VPC; admin role only, and read-only (GET) in dev, stage and prod.

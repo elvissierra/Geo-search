@@ -291,6 +291,20 @@ class OpenSearchClient:
         except opensearchpy.exceptions.RequestError as exc:
             return False, exc.info
 
+    def ping(self, timeout: float) -> bool:
+        """
+        Whether the cluster answers a HEAD / request within `timeout` seconds.
+
+        Never raises: an unreachable, slow or misconfigured cluster is reported as False.
+        """
+        try:
+            return bool(self.__client.ping(request_timeout=timeout))
+        except (
+            opensearchpy.exceptions.OpenSearchException,
+            opensearchpy.exceptions.ImproperlyConfigured,
+        ):
+            return False
+
     def exists_index(self, index_name: str) -> bool:
         """
         The index exists API operation returns whether or not an index already exists.
