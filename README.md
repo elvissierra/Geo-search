@@ -102,6 +102,14 @@ export CURRENT_ENVIRONMENT=local_do_not_validate_token DB_HOST=localhost ...
 ```
 - Access application via `http://127.0.0.1:8000` address.
 
+## Deploy to Kubernetes (helm)
+
+The chart in `helm/geo-search-api` runs the API deployment, its load balancer service and the daily engagement-rate cronjob. Both workloads get the same environment variables from one shared template (`templates/_helpers.tpl`), and every value is quoted, so `true` or a numeric port reaches the container as a string.
+
+- Probes: a startup probe and a liveness probe on `api/health_check/cluster` (a failing liveness probe restarts the container), and a readiness probe on `api/health_check/ready` (a failing readiness probe only takes the pod out of the service while postgres or opensearch is unavailable). Timings are under `probes` in `values.yaml`; keep the readiness `timeoutSeconds` above the 2 second opensearch ping.
+- Secrets: in dev, stage and prod `DJANGO_SECRET_KEY`, `DB_USERNAME`, `DB_PASSWORD` and `AWS_OPENSEARCH_HOST` hold AWS Secrets Manager ARNs, and the service reads the values from Secrets Manager at startup, so the secrets themselves never pass through Kubernetes. By default the ARNs are plain values (`application.djangoSecretKey`, `application.db.username`, `application.db.password`, `application.opensearch.host`). To keep them out of the release values, put them in a Kubernetes Secret and set `application.secrets.existingSecret` to its name; the four variables are then read with `secretKeyRef` from the keys named under `application.secrets.keys` (by default the variable names).
+- `application.opensearch.verifyCerts` sets `AWS_OPENSEARCH_VERIFY_CERTS` (default `"true"`).
+
 ## Django
 
 Current application using (Django 4.0.8)[https://docs.djangoproject.com/en/4.0/]
